@@ -127,22 +127,35 @@ async function searchSpotify(
   return null;
 }
 
-export async function GET(request: NextRequest) {
-  const artist = request.nextUrl.searchParams.get("artist") ?? "";
-  const title = request.nextUrl.searchParams.get("title") ?? "";
+// Longest artist/title in songs.json is well under this; anything longer is
+// not a real lookup and would only burn a Spotify call (and 500 on their 400).
+const MAX_FIELD_LENGTH = 200;
 
-  console.log(`[spotify] lookup: artist="${artist}" title="${title}"`);
+// Found/not-found answers are stable, so let Vercel's CDN serve repeats.
+// This keeps repeated or scripted requests from spending our Spotify quota.
+const CACHEABLE = {
+  "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800",
+};
+
+export async function GET(request: NextRequest) {
+  const artist = (request.nextUrl.searchParams.get("artist") ?? "").trim();
+  const title = (request.nextUrl.searchParams.get("title") ?? "").trim();
 
   if (!artist || !title) {
     return Response.json({ error: "artist and title required" }, { status: 400 });
   }
+  if (artist.length > MAX_FIELD_LENGTH || title.length > MAX_FIELD_LENGTH) {
+    return Response.json({ error: "artist or title too long" }, { status: 400 });
+  }
+
+  console.log(`[spotify] lookup: artist="${artist}" title="${title}"`);
 
   try {
     const url = await searchSpotify(artist, title);
     if (!url) {
-      return Response.json({ error: "not found" }, { status: 404 });
+      return Response.json({ error: "not found" }, { status: 404, headers: CACHEABLE });
     }
-    return Response.json({ spotify_url: url });
+    return Response.json({ spotify_url: url }, { headers: CACHEABLE });
   } catch (err) {
     if (err instanceof RateLimitError) {
       return Response.json(
