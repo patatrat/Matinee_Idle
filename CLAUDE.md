@@ -95,27 +95,40 @@ reggae, bluegrass, disco, metal, hip-hop, world, classical, soundtrack
 
 ---
 
-## GitHub Actions (all manual-trigger only)
+## GitHub Actions
 
-| Workflow | Purpose |
-|----------|---------|
-| `enrich-spotify-daily.yml` | Spotify enrichment (cron removed — complete) |
-| `enrich-spotify-metadata.yml` | Spotify metadata backfill |
-| `enrich-release-years-discogs.yml` | Discogs release years |
-| `fix-release-years.yml` | MusicBrainz release year fix |
+| Workflow | Purpose | State |
+|----------|---------|-------|
+| `ci.yml` | `npm ci` + `next build` (includes TypeScript check) on PRs and pushes to `main` | active, required check `build` |
+| `dependabot-automerge.yml` | Auto-merge for minor/patch Dependabot PRs (see below) | active |
+| CodeQL (GitHub default setup, not a file) | Scans Actions, JS/TS, Python | active |
+| `enrich-spotify-daily.yml` | Spotify enrichment | **disabled**, secrets deleted |
+| `enrich-spotify-metadata.yml` | Spotify metadata backfill | **disabled**, secrets deleted |
+| `enrich-release-years-discogs.yml` | Discogs release years | **disabled**, secrets deleted |
+| `fix-release-years.yml` | MusicBrainz release year fix | **disabled**, secrets deleted |
+
+The enrichment workflows were disabled and their repo secrets (`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `DISCOGS_TOKEN`) deleted on 2026-12-13 — the pipeline is complete. To run one again: re-add its secrets (`gh secret set`), then `gh workflow enable <file>`. The Discogs token was revoked, so generate a new one at discogs.com → Settings → Developers. The live site's Spotify credentials are separate (Vercel env vars) and unaffected.
 
 ---
 
 ## Dependency updates (Dependabot)
 
-- `.github/dependabot.yml`: weekly npm (`/explorer`) + github-actions updates; minor/patch grouped, majors as separate PRs; 3-day cooldown (7 for majors) on version updates. Security updates bypass cooldown.
+- `.github/dependabot.yml`: weekly npm (`/explorer`) + github-actions updates; minor/patch grouped, majors as separate PRs; cooldown 3 days on version updates (npm: 7 for majors). Security updates bypass cooldown.
 - `.github/workflows/dependabot-automerge.yml`: queues **minor/patch** Dependabot PRs (incl. security fixes) for squash auto-merge; majors get a comment and need manual review.
-- **Relies on the "main protection" ruleset on `main` requiring the `build` + `Vercel` checks.** Without a required check, `gh pr merge --auto` merges immediately, before CI. (Check rulesets with `gh api repos/{owner}/{repo}/rules/branches/main` — classic branch-protection endpoints don't show them.)
-- `cooldown` `semver-*-days` keys are npm-only here; github-actions rejects them and an invalid config silently stops Dependabot (including `@dependabot` commands). After editing `dependabot.yml`, check the `.github/dependabot.yml` check run on the next Dependabot PR.
-- Lesson (Nov 2026): critical Next.js RCE fix (#35) sat unmerged 6 days; superseded `next` bump PRs piled up (#28–#30, #34). Merge security PRs first, then `@dependabot rebase` the rest one at a time — they all conflict on `package-lock.json`.
+- **Relies on the "main protection" ruleset on `main` requiring the `build` + `Vercel` checks.** Without a required check, `gh pr merge --auto` merges immediately, before CI. Check with `gh api repos/{owner}/{repo}/rules/branches/main` — classic branch-protection endpoints don't show rulesets (and there is no classic rule; it was removed as a duplicate).
+- "Require branches to be up to date" is **off** in the ruleset (since Dec 2026). With it on, every merge left the other open PRs `BEHIND` and auto-merge stalled. Real conflicts (e.g. `package-lock.json`) still block, and Dependabot rebases those itself.
+- `cooldown` `semver-*-days` keys are npm-only; github-actions rejects them, and an invalid config silently stops Dependabot (including `@dependabot` commands). After editing `dependabot.yml`, check the `.github/dependabot.yml` check run on the next Dependabot PR.
+- If a local `next build` fails with `SecurityFatalError`, `node_modules` is stale — run `npm ci` in `explorer/`. Next refuses to build a known-vulnerable version.
 - Auto-merges done with `GITHUB_TOKEN` don't trigger the push CI run on `main`; Vercel still deploys via its Git integration.
 
 ---
+
+## Security posture (reviewed 2026-12-11)
+
+- **Production URL:** `matineeidle.radomski.co.nz` (also `matinee-idle.vercel.app`). The apex `radomski.co.nz` is a different site — test headers/endpoints on the subdomain.
+- **Repo:** secret scanning + push protection, private vulnerability reporting, CodeQL default setup, Dependabot security updates all on. Default workflow token is read-only; every action is pinned to a commit SHA. No repo secrets.
+- **Headers** (`explorer/next.config.ts`): CSP (`'unsafe-inline'` scripts accepted — nonces would force dynamic rendering), `frame-ancestors 'none'`, nosniff, Referrer-Policy, Permissions-Policy. HSTS comes from Vercel.
+- **`/api/spotify`** is the only server endpoint and is unauthenticated, so it's hardened against quota abuse: artist/title capped at 200 chars (400 otherwise); found/not-found answers CDN-cached for a day (`s-maxage=86400`); Vercel firewall rule rate-limits it to 30 req/min per IP (429). The firewall rule lives in the Vercel dashboard, not the repo.
 
 ## Listener analytics (Umami on Neon)
 
@@ -133,7 +146,7 @@ reggae, bluegrass, disco, metal, hip-hop, world, classical, soundtrack
 | `filter-applied` | type (decade/year/sort), value |
 | `chart-interaction` | chart name, clicked value |
 | `spotify-lookup` | "artist – title" query (on-demand lookups for songs without a stored URI) |
-| `arrival` | landing context |
+| `arrival` | landing context: `referrer` hostname, `source` label, UTM params. **`source` changed 2026-12-13 (#46):** now matched on hostname, and Google country domains count as `google` — before that, google.co.nz visits were labelled `referral`, and any host containing e.g. "x.com" was `twitter`. Don't compare `source` shares across that date without adjusting. |
 
 ### Double-counting correction (IMPORTANT for any play-count query)
 - Before commit `b16d316` (deployed **2026-06-02 23:09 UTC**), manually-clicked plays fired `song-play` **twice** (click handler + `isActive` effect). Auto-advance plays fired once — so pre-fix data is NOT uniformly 2x and cannot be halved.
