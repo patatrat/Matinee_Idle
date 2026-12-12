@@ -39,6 +39,27 @@ const DECADES: { label: string; lo: number; hi: number }[] = [
   { label: "20s+",    lo: 2020, hi: 9999 },
 ];
 
+// Label the referring site for the `arrival` analytics event. Matches on the
+// referrer's hostname (exact domain or a subdomain of it), so e.g. dropbox.com
+// isn't counted as x.com. Google is matched across country domains
+// (google.co.nz, google.com.au) since most visitors are in NZ.
+const REFERRER_SOURCES: { source: string; domains: string[] }[] = [
+  { source: "facebook",  domains: ["facebook.com", "fb.com"] },
+  { source: "reddit",    domains: ["reddit.com"] },
+  { source: "twitter",   domains: ["twitter.com", "x.com", "t.co"] },
+  { source: "instagram", domains: ["instagram.com"] },
+];
+
+function referrerSource(hostname: string): string {
+  const host = hostname.toLowerCase();
+  const isDomain = (d: string) => host === d || host.endsWith(`.${d}`);
+  for (const { source, domains } of REFERRER_SOURCES) {
+    if (domains.some(isDomain)) return source;
+  }
+  if (/(^|\.)google\.(com|co)(\.[a-z]{2})?$|(^|\.)google\.[a-z]{2}$/.test(host)) return "google";
+  return "referral";
+}
+
 function normalize(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -339,13 +360,10 @@ export default function Explorer() {
     if (params.get("utm_medium"))   props.utm_medium   = params.get("utm_medium")!;
     if (params.get("utm_campaign")) props.utm_campaign = params.get("utm_campaign")!;
     if (ref) {
-      try { props.referrer = new URL(ref).hostname; } catch { props.referrer = ref; }
-      if (ref.includes("facebook.com"))                     props.source = "facebook";
-      else if (ref.includes("reddit.com"))                  props.source = "reddit";
-      else if (ref.includes("twitter.com") || ref.includes("x.com")) props.source = "twitter";
-      else if (ref.includes("instagram.com"))               props.source = "instagram";
-      else if (ref.includes("google.com"))                  props.source = "google";
-      else                                                  props.source = "referral";
+      let host = "";
+      try { host = new URL(ref).hostname; } catch { /* malformed referrer */ }
+      props.referrer = host || ref;
+      props.source = host ? referrerSource(host) : "referral";
     } else {
       props.source = params.get("utm_source") ?? "direct";
     }
