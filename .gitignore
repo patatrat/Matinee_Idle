@@ -20,3 +20,7 @@ explorer/public/songs.json.bak
 # Database backups
 *.backup.gz
 *.backup
+
+# Local env files (scripts read API keys from the environment)
+.env*
+!.env*.example
